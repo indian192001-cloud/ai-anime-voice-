@@ -26,6 +26,7 @@ class TtsEngine(modelDir: File) : AutoCloseable {
                     voices = "$dir/voices.bin",
                     tokens = "$dir/tokens.txt",
                     dataDir = "$dir/espeak-ng-data",
+                    dictDir = "$dir/dict",
                     lexicon = "$dir/lexicon-us-en.txt,$dir/lexicon-zh.txt",
                 ),
                 numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
@@ -39,13 +40,9 @@ class TtsEngine(modelDir: File) : AutoCloseable {
     }
 
     /**
-     * Generates speech. sherpa-onnx's Kokoro has no pitch control, so pitch is done by generating at
-     * speed/pitch and then resampling by pitch: the resample shortens/lengthens audio by exactly the
-     * factor the generation speed compensated for, so the final length follows [speed] and the pitch
-     * follows [pitch].
-     *
-     * [onProgress] receives the number of seconds generated so far. [isCancelled] is polled after every
-     * chunk; returning true makes the native generator stop.
+     * Generates speech with the plain (non-callback) generate call. sherpa-onnx's Kokoro has no pitch
+     * control, so pitch is done by generating at speed/pitch and then resampling by pitch: the final
+     * length follows [speed] and the pitch follows [pitch].
      */
     fun synthesize(
         text: String,
@@ -54,35 +51,13 @@ class TtsEngine(modelDir: File) : AutoCloseable {
         pitch: Float,
         voiceId: String,
         voiceName: String,
-        onProgress: (Float) -> Unit,
-        isCancelled: () -> Boolean,
     ): GeneratedClip = synchronized(lock) {
         val engine = tts ?: throw IllegalStateException("Voice engine is not loaded")
         require(speakerId in 0 until numSpeakers) { "Speaker $speakerId is not available in this model" }
 
         val generationSpeed = (speed / pitch).coerceIn(0.4f, 2.5f)
-        val chunks = ArrayList<FloatArray>()
-        var produced = 0
-
-        val audio = engine.generateWithCallback(
-            text = text,
-            sid = speakerId,
-            speed = generationSpeed,
-        ) { chunk ->
-            chunks.add(chunk.copyOf())
-            produced += chunk.size
-            onProgress(produced.toFloat() / sampleRate)
-            if (isCancelled()) 0 else 1
-        }
-
-        val raw: FloatArray = if (audio.samples.isNotEmpty()) {
-            audio.samples
-        } else {
-            val merged = FloatArray(chunks.sumOf { it.size })
-            var offset = 0
-            for (c in chunks) { c.copyInto(merged, offset); offset += c.size }
-            merged
-        }
+        val audio = engine.generate(text = text, sid = speakerId, speed = generationSpeed)
+        val raw = audio.samples
         if (raw.isEmpty()) throw IllegalStateException("No audio was produced. Try different text.")
 
         val rate = if (audio.sampleRate > 0) audio.sampleRate else sampleRate

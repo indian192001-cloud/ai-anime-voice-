@@ -2,6 +2,7 @@ package com.animevoice.ai
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -187,9 +191,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _genState.value = GenState.Running(0f)
 
         generationJob = viewModelScope.launch {
+            val started = SystemClock.elapsedRealtime()
+            val ticker = launch {
+                while (isActive) {
+                    _genState.value = GenState.Running((SystemClock.elapsedRealtime() - started) / 1000f)
+                    delay(250)
+                }
+            }
             try {
-                val result = withContext(Dispatchers.Default) {
-                    val self = currentCoroutineContext().job
+                val work = async(Dispatchers.Default) {
                     currentEngine.synthesize(
                         text = script,
                         speakerId = preset.speakerId,
@@ -197,10 +207,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         pitch = pitchValue,
                         voiceId = preset.id,
                         voiceName = preset.name,
-                        onProgress = { seconds -> _genState.value = GenState.Running(seconds) },
-                        isCancelled = { !self.isActive },
                     )
                 }
+                val result = work.await()
+                ticker.cancel()
                 _clip.value = result
                 _genState.value = GenState.Idle
                 try {
@@ -209,10 +219,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     say("Audio was generated but could not be played: ${e.message}")
                 }
             } catch (e: CancellationException) {
+                ticker.cancel()
                 _genState.value = GenState.Idle
                 say("Generation cancelled.")
                 throw e
             } catch (t: Throwable) {
+                ticker.cancel()
                 _genState.value = GenState.Idle
                 say("Generation failed: ${t.message ?: t.javaClass.simpleName}")
             }

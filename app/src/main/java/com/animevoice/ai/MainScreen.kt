@@ -244,7 +244,7 @@ fun MainScreen(vm: MainViewModel, onExport: () -> Unit) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (running != null) {
                             GradientButton(
-                                label = "Generating… %.1f s of audio".format(Locale.US, running.seconds),
+                                label = "Generating… %.0f s".format(Locale.US, running.seconds),
                                 enabled = false, loading = true, onClick = {},
                             )
                             TextButton(onClick = vm::cancelGeneration, modifier = Modifier.align(Alignment.CenterHorizontally)) {
